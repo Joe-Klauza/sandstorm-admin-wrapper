@@ -1,4 +1,5 @@
 require 'file-tail'
+require_relative 'log-line-assembler'
 require_relative 'rcon-client'
 require_relative 'server-monitor'
 require_relative 'server-updater'
@@ -278,13 +279,21 @@ class SandstormServerDaemon
         end
         log "Log file is in use. Proceeding with log tailing."
         begin
-          File.open(@log_file) do |log|
+          File.open(@log_file, 'rb:UTF-8') do |log|
             log.extend(File::Tail)
             log.interval = 0.1
+            log.reopen_suspicious = false # Inactivity does not start a new record or RCON response.
             log.backward(0)
             last_line_was_rcon = false
-            log.tail do |line|
+            assembler = LogLineAssembler.new
+            log.after_reopen do |_|
+              assembler.reset
+              last_line_was_rcon = false
+            end
+            log.tail do |fragment|
               Thread.exit if @exit_requested
+              next if fragment.nil?
+              line = assembler.push(fragment)
               next if line.nil?
               if line.include? 'LogRcon'
                 last_line_was_rcon = true
